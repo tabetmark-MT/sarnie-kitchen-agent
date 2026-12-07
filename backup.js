@@ -18,11 +18,34 @@ const londonDate = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Eur
 // against an accepted exposure of ~24. The in-app snapshot had the same flaw and
 // was fixed the day before.
 //
-// 12 h means one backup per night whichever scheduler arrives first. The 22:00
-// run always goes ahead, and a late GitHub run 2-3 hours after it is skipped.
-// If Render was asleep at 22:00, the GitHub run is more than 12 h after the
-// previous night and does the work instead.
-const MIN_INTERVAL_H = 12;
+// 7 Dec 2026: the 12 h window had a hole. A daytime run (a late catch-up,
+// e.g. 10:44 on 4 Dec) made that evening's 22:00 run skip, so the day's work
+// only reached Dropbox the next night. The rule now is ONE BACKUP PER NIGHT,
+// where a night starts at 20:00 London: skip only if a backup already ran
+// since the start of the current night. So the 22:00 run always goes ahead
+// after a daytime run; a late GitHub run after midnight still skips when the
+// 22:00 run happened; and if Render slept at 22:00, the next run catches up.
+const NIGHT_STARTS_HOUR = 20;
+const londonStamp = (d) => {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Europe/London', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(d).map((x) => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`;
+};
+// London "YYYY-MM-DD 20:00" that the current night started at.
+export function currentNightStart(now = new Date()) {
+  const s = londonStamp(now);
+  const hour = Number(s.slice(11, 13));
+  const day = hour >= NIGHT_STARTS_HOUR ? now : new Date(now.getTime() - 24 * 3600000);
+  return `${londonStamp(day).slice(0, 10)} ${String(NIGHT_STARTS_HOUR).padStart(2, '0')}:00`;
+}
+export function backedUpThisNight(lastAtIso, now = new Date()) {
+  if (!lastAtIso) return false;
+  const last = new Date(lastAtIso);
+  if (Number.isNaN(last.getTime())) return false;
+  return londonStamp(last) >= currentNightStart(now);
+}
 
 export async function runNightlyBackup({ force = false } = {}) {
   if (!dropboxConfigured()) {
@@ -32,9 +55,9 @@ export async function runNightlyBackup({ force = false } = {}) {
   const today = londonDate();
   if (!force) {
     const lastAt = await getSetting('last_run_backup');       // ISO, written on success only
-    const ageH = lastAt ? (Date.now() - new Date(lastAt).getTime()) / 3600000 : Infinity;
-    if (ageH < MIN_INTERVAL_H) {
-      return { ok: true, skipped: true, reason: `backed up ${ageH.toFixed(1)}h ago`, date: today };
+    if (backedUpThisNight(lastAt)) {
+      const ageH = (Date.now() - new Date(lastAt).getTime()) / 3600000;
+      return { ok: true, skipped: true, reason: `already backed up this night (${ageH.toFixed(1)}h ago)`, date: today };
     }
   }
 
