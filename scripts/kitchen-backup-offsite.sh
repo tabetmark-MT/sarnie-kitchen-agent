@@ -13,6 +13,10 @@
 #     "encryption". Never on a command line, in a file or a log (passed on fd 3).
 #   - Every copy is decrypted again and checked before it is kept.
 #   - Never deletes or prunes anything. Skips a backup under 1 KB (24-25 Jun empty-backup guard).
+#   - Downloads Dropbox "online-only" files itself first (hydrate), 8 Dec 2026.
+#   - Warns (Mac notification + exit 5) if any Dropbox backup still has no OneDrive
+#     copy, or if the night's backup has not reached this Mac — never a quiet "0 new".
+#   - launchd runs it 23:30 and again 09:30 (catch-up if Dropbox was late or the Mac slept).
 #
 # Exit 0 = ok · 4 = no key · 5 = a copy failed or did not verify.
 #   bash kitchen-backup-offsite.sh            copy everything not yet in OneDrive
@@ -33,6 +37,35 @@ PASS=$(security find-generic-password -s sarnie-kitchen-backup -a encryption -w 
 
 dec() { openssl enc -d "${CIPHER[@]}" -pass fd:3 -in "$1" 3<<<"$PASS"; }
 
+# Dropbox keeps older files "online-only". Run from launchd, gzip/tar may not
+# download them ("Resource deadlock avoided", 5-6 Dec 2026). This helper turns
+# on downloading for itself (setiopolicy_np: VFS_MATERIALIZE_DATALESS_FILES=3,
+# PROCESS=0, ON=2) and reads each file once, so the real copy finds it local.
+# Directories are walked. Exit 1 if any file could not be read.
+hydrate() {
+  /usr/bin/python3 -I - "$@" <<'PY'
+import ctypes, os, sys
+libc = ctypes.CDLL(None, use_errno=True)
+if libc.setiopolicy_np(3, 0, 2) != 0:
+    print("hydrate: setiopolicy_np failed, errno", ctypes.get_errno()); sys.exit(1)
+def files(p):
+    if os.path.isdir(p):
+        for root, _, names in os.walk(p):
+            for n in names: yield os.path.join(root, n)
+    else:
+        yield p
+bad = 0
+for arg in sys.argv[1:]:
+    for p in files(arg):
+        try:
+            with open(p, 'rb') as f:
+                while f.read(1 << 20): pass
+        except OSError as e:
+            print(f"hydrate: cannot read {p}: {e}"); bad += 1
+sys.exit(1 if bad else 0)
+PY
+}
+
 if [ "${1:-}" = "--restore" ]; then
   newest=$(ls -1 "$DST" 2>/dev/null | grep -E '^sarnie-backup-.*\.json\.gz\.enc$' | sort | tail -1)
   [ -n "$newest" ] || { echo "no encrypted copy in $DST"; exit 5; }
@@ -50,10 +83,20 @@ fi
 [ -d "$SRC" ] || { echo "$(stamp) · kitchen offsite: no backup folder at $SRC"; exit 5; }
 mkdir -p "$DST" || { echo "$(stamp) · kitchen offsite: cannot create $DST"; exit 5; }
 
+# The night's backup this run must find: tonight's once it is 23:00 (an hour
+# after the 22:00 job), otherwise last night's. 7 Dec 2026 it had not reached
+# this Mac by 23:40 and the run said "0 new" without a word — so wait up to
+# 15 min for it, and if it is still not here, say so.
+if [ "$(date +%s)" -ge "$(date -j -f '%Y-%m-%d %H:%M' "$(date '+%Y-%m-%d') 23:00" +%s)" ]; then
+  expect=$(date '+%Y-%m-%d'); else expect=$(date -v-1d '+%Y-%m-%d'); fi
+expf="sarnie-backup-$expect.json"
+for _ in $(seq 1 15); do [ -e "$SRC/$expf" ] && break; sleep 60; done
+
 copied=0; failed=0
 while IFS= read -r f; do
   [ -n "$f" ] || continue
   out="$DST/$f.gz.enc"; [ -f "$out" ] && continue
+  hydrate "$SRC/$f" || { echo "$(stamp) · kitchen offsite: could not download $f from Dropbox"; failed=$((failed+1)); continue; }
   size=$(wc -c < "$SRC/$f" 2>/dev/null | tr -d ' ')
   [ "${size:-0}" -ge 1024 ] || { echo "$(stamp) · kitchen offsite: $f is ${size:-0} bytes — skipped (empty-backup guard)"; failed=$((failed+1)); continue; }
   tmp="$DST/.$f.partial"
@@ -74,7 +117,7 @@ done <<< "$(ls -1 "$SRC" | grep -E '^sarnie-backup-[0-9]{4}-[0-9]{2}-[0-9]{2}\.j
 today=$(date '+%Y-%m-%d'); sout="$DST/storage-$today.tar.gz.enc"
 if [ -d "$SRC/storage" ] && [ ! -f "$sout" ]; then
   tmp="$DST/.storage-$today.partial"
-  if tar -C "$SRC" -czf - storage | openssl enc "${CIPHER[@]}" -salt -pass fd:3 -out "$tmp" 3<<<"$PASS" \
+  if hydrate "$SRC/storage" && tar -C "$SRC" -czf - storage | openssl enc "${CIPHER[@]}" -salt -pass fd:3 -out "$tmp" 3<<<"$PASS" \
      && dec "$tmp" | tar -tzf - | grep -q 'storage/_manifest.json'; then
     mv "$tmp" "$sout"; copied=$((copied+1))
   else
@@ -89,5 +132,19 @@ newest=$(ls -1 "$SRC" | grep -E '^sarnie-backup-[0-9]{4}-[0-9]{2}-[0-9]{2}\.json
 nd=${newest#sarnie-backup-}; nd=${nd%.json}
 age_h=$(( ( $(date +%s) - $(date -j -f '%Y-%m-%d %H:%M' "$nd 22:00" +%s 2>/dev/null || echo 0) ) / 3600 ))
 [ "$age_h" -le 36 ] || alert "newest Dropbox backup is ${nd:-none} (${age_h}h old) — the 22:00 nightly backup has stopped"
-[ "$failed" -eq 0 ] || { alert "$failed backup copy/copies FAILED or skipped — see kitchen-backup-offsite.log"; exit 5; }
+
+# Nothing may be skipped quietly: every Dropbox backup must now have its OneDrive copy.
+missing=0; first_missing=""
+while IFS= read -r f; do
+  [ -n "$f" ] || continue
+  [ -f "$DST/$f.gz.enc" ] || { missing=$((missing+1)); [ -n "$first_missing" ] || first_missing=$f; }
+done <<< "$(ls -1 "$SRC" | grep -E '^sarnie-backup-[0-9]{4}-[0-9]{2}-[0-9]{2}\.json$' | sort)"
+
+problems=()
+[ "$failed" -eq 0 ] || problems+=("$failed copy/copies FAILED or skipped")
+[ "$missing" -eq 0 ] || problems+=("$missing Dropbox backup(s) still have no OneDrive copy (oldest $first_missing)")
+[ -e "$SRC/$expf" ] || problems+=("$expf has not reached this Mac from Dropbox")
+if [ "${#problems[@]}" -gt 0 ]; then
+  msg=$(printf '%s; ' "${problems[@]}"); alert "${msg%; } — see kitchen-backup-offsite.log"; exit 5
+fi
 exit 0
