@@ -62,6 +62,12 @@ const WHAT = {
 // "nothing happened" (and still mark the watcher alive), and a failed read of
 // the already-sent list must not re-send everything. A throw = this run sends
 // nothing and is not marked; the next hourly run retries.
+// Mark, 9 Dec 2026: 1–3 orders on a closed day are customer PRE-ORDERS for the
+// next open day (the feed dates an order by when it was placed; e.g. Sun 29 Nov:
+// one placed 10:01, delivered Monday, plus cancelled attempts). Those go in the
+// morning debrief, not an alert. 4+ alerts: that looks like the store showing
+// open on Deliveroo.
+export const ORDERS_ALERT_AT = 4;
 const ORDERS_LOOKBACK_DAYS = 10;   // the OS sales feed can land days late (its own 7-day self-heal); under the 14-day state prune
 
 export async function runClosedDayWatch({ site = HOME_SITE, now = new Date() } = {}) {
@@ -144,6 +150,7 @@ export async function runClosedDayWatch({ site = HOME_SITE, now = new Date() } =
   // the last 10 days every run, not just today/yesterday: the feed is T+1 and
   // can land later, and a late day must still be caught.
   let salesReachable = false;
+  const preorders = [];
   if (site === HOME_SITE) {
     const sales = await fetchSales().catch(() => null);
     salesReachable = !!sales;
@@ -152,6 +159,17 @@ export async function runClosedDayWatch({ site = HOME_SITE, now = new Date() } =
       if (!day?.date || day.date < from || day.date > today) continue;
       const orders = Number(day.orders) || 0;
       if (orders <= 0) continue;
+      if (orders < ORDERS_ALERT_AT) {
+        // Pre-orders: noted for the morning debrief (once per day; the count kept current).
+        const pk = `preorder:${day.date}`;
+        const h0 = hoursOn(day.date);
+        if (h0.known && !h0.open && (!state[pk] || state[pk].n !== orders)) {
+          // Already alerted under the old any-order rule (e.g. 29 Nov) = already told.
+          const alerted = Object.keys(state).some((x) => x.startsWith('orders_') && x.endsWith(`:${day.date}`));
+          preorders.push({ key: pk, day: day.date, n: orders, reported: alerted || (!!state[pk]?.reported && state[pk].n >= orders) });
+        }
+        continue;
+      }
       const k = `orders_${orders}:${day.date}`;     // a later, HIGHER count reports again
       const already = Object.keys(state).some((x) => {
         const m = x.match(/^orders_(\d+):(\d{4}-\d{2}-\d{2})$/);
@@ -166,7 +184,12 @@ export async function runClosedDayWatch({ site = HOME_SITE, now = new Date() } =
 
   // Proof of life only once every read above succeeded.
   if (site === HOME_SITE) await markRun('closed_day_watch');
-  return { ok: true, site, closedDays, shortDays, alerts, state, salesReachable };
+  // Pre-order notes need no delivery to be recorded, so store them now.
+  if (preorders.length) {
+    for (const p of preorders) state[p.key] = { n: p.n, at: new Date().toISOString(), reported: p.reported };
+    await setWatchState('closed_day_watch', state);
+  }
+  return { ok: true, site, closedDays, shortDays, alerts, state, salesReachable, preorders: preorders.length };
 }
 
 export async function markClosedDayAlerted(state, keys) {
@@ -227,4 +250,22 @@ export function kitchenPush(r, now = new Date()) {
   return open
     ? { title: '🕒 Still clocked in after close', body: `${open} shift${open === 1 ? ' is' : 's are'} still open more than 2 hours after the ${close} close. Clock out when you finish. Mark and Seif have been told.`, url: '/', tag: 'late-shift' }
     : { title: '🕒 Late finish', body: `${late.length} shift${late.length === 1 ? '' : 's'} ended more than 2 hours after the ${close} close ${when(d)}. Mark and Seif have been told.`, url: '/', tag: 'late-shift' };
+}
+
+// For the morning debrief: closed days with 1–3 orders not yet mentioned.
+// Returns { text, keys } or null. Never throws (the debrief must still go).
+export async function preorderDebriefLine() {
+  try {
+    const state = await getWatchStateStrict('closed_day_watch');
+    const items = Object.entries(state).filter(([k, v]) => k.startsWith('preorder:') && v && typeof v === 'object' && !v.reported)
+      .map(([k, v]) => ({ k, day: k.slice('preorder:'.length), n: Number(v.n) || 0 })).sort((a, b) => a.day.localeCompare(b.day));
+    if (!items.length) return null;
+    const list = items.map((i) => `${dayLabel(i.day)}: ${i.n}`).join(' · ');
+    return { keys: items.map((i) => i.k), text: `🛵 <b>Orders on closed days (likely pre-orders)</b> — ${list}. Fewer than ${ORDERS_ALERT_AT} a day, so no alert: customers can order ahead for the next open day. ${ORDERS_ALERT_AT}+ in a day would alert.` };
+  } catch (e) { console.error('[ClosedDayWatch] preorder line failed:', e.message); return null; }
+}
+export async function markPreordersReported(keys) {
+  const state = await getWatchStateStrict('closed_day_watch');
+  for (const k of keys) if (state[k] && typeof state[k] === 'object') state[k].reported = true;
+  await setWatchState('closed_day_watch', state);
 }

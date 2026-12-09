@@ -15,7 +15,7 @@ import { runStorageBackup, formatStorageBackup } from './storageBackup.js';
 import { runHeartbeat, formatHeartbeat, heartbeatAlreadySentThisWeek } from './heartbeat.js';
 import { runClockoutNudge, formatClockoutNudge, autoCloseRate } from './clockoutNudge.js';
 import { runComplianceWatch, formatComplianceWatch, markComplianceAlerted, complianceScorecard } from './complianceWatch.js';
-import { runClosedDayWatch, formatClosedDayWatch, markClosedDayAlerted, kitchenPush, inHeadChefWindow, tabletFailNote } from './closedDayWatch.js';
+import { runClosedDayWatch, formatClosedDayWatch, markClosedDayAlerted, kitchenPush, inHeadChefWindow, tabletFailNote, preorderDebriefLine, markPreordersReported } from './closedDayWatch.js';
 import { runAutoClockOut, formatAutoClockOut } from './autoClockout.js';
 import { supabase, getSetting, upsertSetting, getComplianceSnapshot, markRun, getWatchState, setWatchState, getTradingSites, HOME_SITE } from './supabase.js';
 import { authorisedIntel, buildComplianceSnapshot } from './intel.js';
@@ -767,10 +767,14 @@ async function runMorningDebrief() {
   const hourLdn = Number(new Date().toLocaleString('en-GB', { timeZone: 'Europe/London', hour: '2-digit', hour12: false }));
   if (hourLdn < Number(MORNING_HOUR)) return { skipped: true, reason: `before ${MORNING_HOUR}:00 London` };
   if ((await getSetting('last_debrief_date')) === todayLdn) return { skipped: true, reason: 'already sent today' };
-  const report = await generateMorningDebrief();
+  let report = await generateMorningDebrief();
+  // Closed-day pre-orders (1–3 a day), noted by the closed-day watch (Mark, 9 Dec).
+  const pre = await preorderDebriefLine();
+  if (pre) report += `\n\n${pre.text}`;
   await markRun('debrief');
   await sendAlert(report);
   await upsertSetting('last_debrief_date', todayLdn);
+  if (pre) await markPreordersReported(pre.keys).catch(e => console.error('[Debrief] preorder mark failed:', e.message));
   console.log('[Debrief] sent ✅');
   return { ok: true };
 }
