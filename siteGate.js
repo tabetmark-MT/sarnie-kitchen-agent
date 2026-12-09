@@ -1,7 +1,7 @@
 // Per-kitchen feed contract — the same rules as the kitchen app's api/_site.js
-// (Whitechapel phase 2, 2 Nov 2026). The Render /api/intel/snapshot is CoWork's
+// (Whitechapel phase 2, 2 Nov 2026). The Render /api/intel/snapshot is CoWork-Seshat's
 // fallback when the kitchen app is down, so it must behave identically
-// (OS/CoWork question, 9 Nov 2026). Keep the two files in step.
+// (OS/CoWork-Seshat question, 9 Nov 2026). Keep the two files in step.
 //  - ?site=CODE picks the kitchen. Unknown → 400. No site=all.
 //  - Token scope: app_settings.feed_site_scopes[feed] ([SS-ISL] when unset) → else 403.
 //  - Missing ?site= means SS-ISL until CUTOVER, then 400.

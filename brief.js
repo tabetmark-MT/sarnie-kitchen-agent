@@ -7,7 +7,7 @@
 // Auth: INTEL_API_TOKEN on the SARNIE OS side — a DIFFERENT secret from the
 // SUPPLIER_FEED_TOKEN behind /api/sales and /api/suppliers. Set SARNIE_INTEL_TOKEN
 // (or the sarnie_intel_token app_settings row); do not reuse this app's own
-// INTEL_API_TOKEN, which guards our snapshot for Cowork and is ours to rotate.
+// INTEL_API_TOKEN, which guards our snapshot for CoWork-Seshat and is ours to rotate.
 //
 // WHY THIS EXISTS. The morning debrief is generated with no tools, so it cannot
 // ask the costing brain anything — it can only be told. Without this it knew

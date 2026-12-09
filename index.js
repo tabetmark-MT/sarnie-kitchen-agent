@@ -583,7 +583,7 @@ cron.schedule('45 21 * * *', () => { runDayWatch().catch(e => console.error('[Da
 // Heartbeat: Monday 09:00 London.
 cron.schedule('0 9 * * 1', () => { runHeartbeatAndSend().catch(e => console.error('[Heartbeat cron]', e.message)); }, { timezone: 'Europe/London' });
 
-// ── Compliance intelligence snapshot (read-only, for Cowork weekly report) ───
+// ── Compliance intelligence snapshot (read-only, for the CoWork-Seshat weekly report) ───
 // Token-secured (INTEL_API_TOKEN) via Bearer header or ?token=. Optional
 // &from=YYYY-MM-DD&to=YYYY-MM-DD (London); defaults to the last 7 days.
 const intelCors = (res) => {

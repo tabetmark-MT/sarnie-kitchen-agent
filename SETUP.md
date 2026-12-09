@@ -61,7 +61,7 @@ unset token here is the first thing to check.
 **Two different secrets.** `/api/sales` and `/api/suppliers` sit behind SARNIE OS's
 `SUPPLIER_FEED_TOKEN`; `/api/intel/*` sits behind its `INTEL_API_TOKEN`. They are not
 interchangeable. Neither is this app's own `INTEL_API_TOKEN`, which guards *our*
-snapshot for Cowork and is ours to rotate independently.
+snapshot for CoWork-Seshat and is ours to rotate independently.
 
 | Variable | Bridge | `app_settings` fallback | If unset |
 |---|---|---|---|

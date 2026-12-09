@@ -1,5 +1,5 @@
 // Read-only COMPLIANCE intelligence snapshot for external agents (e.g. the
-// Cowork weekly report). Token-secured (INTEL_API_TOKEN) via Bearer header or
+// CoWork-Seshat weekly report). Token-secured (INTEL_API_TOKEN) via Bearer header or
 // ?token=. Returns the kitchen-compliance KPIs this app holds that a Deliveroo
 // CSV doesn't: cleaning completion, fridge temperatures, food-safety logs,
 // probe calibration, allergen review status, deliveries, supplier certs and
