@@ -15,6 +15,7 @@ import { runStorageBackup, formatStorageBackup } from './storageBackup.js';
 import { runHeartbeat, formatHeartbeat, heartbeatAlreadySentThisWeek } from './heartbeat.js';
 import { runClockoutNudge, formatClockoutNudge, autoCloseRate } from './clockoutNudge.js';
 import { runComplianceWatch, formatComplianceWatch, markComplianceAlerted, complianceScorecard } from './complianceWatch.js';
+import { runClosedDayWatch, formatClosedDayWatch, markClosedDayAlerted } from './closedDayWatch.js';
 import { runAutoClockOut, formatAutoClockOut } from './autoClockout.js';
 import { supabase, getSetting, upsertSetting, getComplianceSnapshot, markRun, getWatchState, setWatchState, getTradingSites, HOME_SITE } from './supabase.js';
 import { authorisedIntel, buildComplianceSnapshot } from './intel.js';
@@ -421,6 +422,23 @@ async function runDayWatch() {
   } catch (e) {
     console.error('[ComplianceWatch] failed:', e.message);
     out.compliance = { error: e.message };
+  }
+
+  // Closed-day watch (Mark, 9 Dec 2026) — Islington only. On a day the kitchen
+  // calendar says is shut, ANY clock-in, checklist, temperature, delivery,
+  // probe or order is flagged once. Runs every pull (no window): today and
+  // yesterday, so the evening after the last run is caught next morning.
+  try {
+    const cd = await runClosedDayWatch();
+    out.closedDay = { closedDays: cd.closedDays, alerts: cd.alerts.length };
+    const msg = formatClosedDayWatch(cd);
+    if (msg) {
+      await sendAlert(msg);
+      await markClosedDayAlerted(cd.state, cd.alerts.map(a => a.key));
+    }
+  } catch (e) {
+    console.error('[ClosedDayWatch] failed:', e.message);
+    out.closedDay = { error: e.message };
   }
 
   // Expiry nudges — visas and certificates, 30 days / 7 days / expired, once each.

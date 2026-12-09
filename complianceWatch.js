@@ -78,7 +78,7 @@ const fmt = (mins) => `${String(Math.floor(mins / 60)).padStart(2, '0')}:${Strin
 
 // Today's roster, read exactly as the kitchen app reads it. `null` schedule =
 // unknown: treated as open, the old behaviour, rather than silencing alerts.
-async function todaysHours(today, site = HOME_SITE) {
+export async function hoursOn(today, site = HOME_SITE) {
   const sched = await getSiteSetting(site, 'schedule').catch(() => null);
   if (!sched || typeof sched !== 'object') return { open: true, openAt: 10 * 60, closeAt: 21 * 60 + 30, known: false };
   const wd = WEEKDAYS[new Date(`${today}T12:00:00Z`).getUTCDay()];
@@ -95,7 +95,7 @@ export async function runComplianceWatch({ force = false, site = HOME_SITE } = {
   }
 
   const today = ldnDate();
-  const hours = await todaysHours(today, site);
+  const hours = await hoursOn(today, site);
   if (!hours.open) {
     // Still a successful run — the Monday heartbeat must not read a closed
     // Sunday as the watcher having stopped.
@@ -103,6 +103,12 @@ export async function runComplianceWatch({ force = false, site = HOME_SITE } = {
     return { skipped: 'kitchen closed today (roster)', site };
   }
   const OPENING_DUE_AT = hours.openAt + OPENING_GRACE;
+  // Short days (festive specialHours, e.g. 31 Dec 10:00–15:00). The fixed 18:00
+  // nudge and 20:30 "closing signed early" line assume a ~21:00 close: on 31 Dec
+  // the nudge would never fire and a closing signed at 15:00 would be reported
+  // as hours early. Normal days (close 21:00 or later) are unchanged.
+  const NUDGE_TODAY = Math.min(NUDGE_AT, hours.closeAt - 180);
+  const EARLY_TODAY = hours.closeAt >= 21 * 60 ? CLOSING_EARLY_BEFORE : hours.closeAt - 60;
   const CLOSING_DUE_AT = hours.closeAt + CLOSING_GRACE;
   const state = await getWatchState(watchKey(site));
   const alerts = [];
@@ -170,7 +176,7 @@ export async function runComplianceWatch({ force = false, site = HOME_SITE } = {
   }
 
   // ── 1. Hot-holding: at least one before close ──
-  if (now >= NUDGE_AT && now < hours.closeAt && !fired('hothold') && !newest('hotholding') && !readToday) {
+  if (now >= NUDGE_TODAY && now < hours.closeAt && !fired('hothold') && !newest('hotholding') && !readToday) {
     alerts.push({ check: 'hothold', text: `No hot-holding log yet today. At least one is required before close (${fmt(hours.closeAt)}), or today is not all-clear.` });
   }
 
@@ -179,7 +185,7 @@ export async function runComplianceWatch({ force = false, site = HOME_SITE } = {
     .filter(([tid, v]) => FRIDGE_UNITS[tid] && v !== '' && v != null && !isNaN(parseFloat(v)))
     .map(([tid]) => FRIDGE_UNITS[tid])).size === 4;
   const serviceDone = todays.some((r) => r.checklist_id === 'daily' && r.section_id === 'during' && fullRound(r));
-  if (now >= NUDGE_AT && now < hours.closeAt && !fired('service_round') && !serviceDone) {
+  if (now >= NUDGE_TODAY && now < hours.closeAt && !fired('service_round') && !serviceDone) {
     alerts.push({ check: 'service_round', text: `Service temperature round not logged yet (all 4 fridges, in the During Service clean). It is one of the 3 rounds required today.` });
   }
 
@@ -196,7 +202,7 @@ export async function runComplianceWatch({ force = false, site = HOME_SITE } = {
   // ── 4. Closing signed implausibly early ──
   // Worded plainly on purpose: the record asserts end-of-day checks were done.
   const closing = newest('daily', 'closing');
-  if (closing && !fired('closing_early') && minsOf(closing.date) < CLOSING_EARLY_BEFORE) {
+  if (closing && !fired('closing_early') && minsOf(closing.date) < EARLY_TODAY) {
     alerts.push({
       check: 'closing_early',
       text: `Closing checklist signed at <b>${ldnTime(closing.date)}</b>, hours before the kitchen closed. `

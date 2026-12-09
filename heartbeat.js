@@ -31,6 +31,7 @@ const EXPECTED_HOURS = {
   clockout_nudge:   26,   // daily 21:45
   push_reminders:   10,   // every minute 06:00–22:59; overnight gap is 7h
   compliance_watch: 14,
+  closed_day_watch: 14,   // with every day-watch run; anything on a closed day (Mark, 9 Dec 2026)
   expiry_watch:     14,   // with every day-watch run (hourly 11:00–22:30)   // hourly 11:00–22:30; the overnight gap (22:05 -> 11:05) is 13h by design
 };
 
