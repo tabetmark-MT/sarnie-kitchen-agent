@@ -15,7 +15,7 @@ import { runStorageBackup, formatStorageBackup } from './storageBackup.js';
 import { runHeartbeat, formatHeartbeat, heartbeatAlreadySentThisWeek } from './heartbeat.js';
 import { runClockoutNudge, formatClockoutNudge, autoCloseRate } from './clockoutNudge.js';
 import { runComplianceWatch, formatComplianceWatch, markComplianceAlerted, complianceScorecard } from './complianceWatch.js';
-import { runClosedDayWatch, formatClosedDayWatch, markClosedDayAlerted } from './closedDayWatch.js';
+import { runClosedDayWatch, formatClosedDayWatch, markClosedDayAlerted, kitchenPush, inHeadChefWindow, tabletFailNote } from './closedDayWatch.js';
 import { runAutoClockOut, formatAutoClockOut } from './autoClockout.js';
 import { supabase, getSetting, upsertSetting, getComplianceSnapshot, markRun, getWatchState, setWatchState, getTradingSites, HOME_SITE } from './supabase.js';
 import { authorisedIntel, buildComplianceSnapshot } from './intel.js';
@@ -396,6 +396,11 @@ task('backup-watch', async (req, res) => {
 // Alerts are delivered ONE message per pull, and each check is marked as fired
 // only after the send succeeds — a Telegram outage must not silently consume
 // the day's only warning.
+// The head chef's kitchen-tablet copy (Mark, 9 Dec 2026). Never throws.
+const sendPushResult = (payload) => sendPush(payload, { site: HOME_SITE, tabletsOnly: true })
+  .then(r => ({ sent: r.sent, devices: r.devices, failed: r.failed, errors: r.errors }))
+  .catch(e => ({ error: e.message }));
+
 async function runDayWatch() {
   const out = { at: new Date().toISOString() };
 
@@ -412,6 +417,17 @@ async function runDayWatch() {
       await markComplianceAlerted(c.state, c.today, c.alerts.map(a => a.check), site);
       // Hot-holding warnings also go to the kitchen's own devices — the people
       // who can probe or discard, at the moment it matters, not just Mark.
+      // Missing opening / closing check: the head chef's tablet too while Mark
+      // is away, 23 Dec–4 Jan (Decision Log 9 Dec; Mark, 9 Dec: kitchen tablet).
+      // After the Telegram + mark above, so it goes once; a miss is reported.
+      if (site === HOME_SITE && inHeadChefWindow()) {
+        for (const a of c.alerts.filter(x => x.check === 'opening' || x.check === 'closing_missing')) {
+          const title = a.check === 'opening' ? '📋 Opening checklist not signed' : '📋 Closing checklist not signed';
+          const tablet = await sendPushResult({ title, body: a.text.replace(/<[^>]+>/g, '') + ' Mark and Seif have been told.', url: '/daily', tag: a.check, requireInteraction: true });
+          const note = tabletFailNote(tablet, title);
+          if (note) await sendAlert(note).catch(e => console.error('[ComplianceWatch] tablet note failed:', e.message));
+        }
+      }
       const hh = c.alerts.filter(a => /^hh/.test(a.check));
       for (const a of hh) {
         await sendPush({ title: '🌡️ Hot holding', body: a.text.replace(/<[^>]+>/g, ''), url: '/hotholding', tag: a.check, requireInteraction: true }, { site })
@@ -430,11 +446,22 @@ async function runDayWatch() {
   // yesterday, so the evening after the last run is caught next morning.
   try {
     const cd = await runClosedDayWatch();
-    out.closedDay = { closedDays: cd.closedDays, alerts: cd.alerts.length };
-    const msg = formatClosedDayWatch(cd);
-    if (msg) {
-      await sendAlert(msg);
+    out.closedDay = { closedDays: cd.closedDays, shortDays: Object.keys(cd.shortDays || {}), alerts: cd.alerts.length };
+    if (cd.alerts.length) {
+      await sendAlert(formatClosedDayWatch(cd));
       await markClosedDayAlerted(cd.state, cd.alerts.map(a => a.key));
+      // Head chef's copy on the kitchen tablet, 23 Dec–4 Jan (Mark, 9 Dec).
+      // Only AFTER Telegram went and the items are marked: a Telegram failure
+      // must not re-push the tablet every hour, and "Mark and Seif have been
+      // told" must be true. Best effort, once; if it doesn't arrive, Mark and
+      // Seif are told so.
+      const p = inHeadChefWindow() ? kitchenPush(cd) : null;
+      if (p) {
+        const tablet = await sendPushResult({ ...p, requireInteraction: true });
+        out.closedDay.tablet = tablet;
+        const note = tabletFailNote(tablet, p.title);
+        if (note) await sendAlert(note).catch(e => console.error('[ClosedDayWatch] tablet note failed:', e.message));
+      }
     }
   } catch (e) {
     console.error('[ClosedDayWatch] failed:', e.message);
@@ -580,6 +607,10 @@ cron.schedule('15 9 * * *', () => { runBackupWatch().catch(e => console.error('[
 cron.schedule('5 11-22 * * *', () => { runDayWatch().catch(e => console.error('[DayWatch cron]', e.message)); }, { timezone: 'Europe/London' });
 // The clock-out nudge needs 21:45 exactly, which the hourly :05 pull misses.
 cron.schedule('45 21 * * *', () => { runDayWatch().catch(e => console.error('[DayWatch 21:45]', e.message)); }, { timezone: 'Europe/London' });
+// 22:20: Fri/Sat close 21:30 since 1 Dec, so "closing not signed" is due 22:15,
+// after the 22:05 and 22:13 pulls; without this it never fired on Fri/Sat.
+// Every other day-watch check is once-a-day, so the extra pull is harmless.
+cron.schedule('20 22 * * *', () => { runDayWatch().catch(e => console.error('[DayWatch 22:20]', e.message)); }, { timezone: 'Europe/London' });
 // Heartbeat: Monday 09:00 London.
 cron.schedule('0 9 * * 1', () => { runHeartbeatAndSend().catch(e => console.error('[Heartbeat cron]', e.message)); }, { timezone: 'Europe/London' });
 

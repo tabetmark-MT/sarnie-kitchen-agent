@@ -27,7 +27,7 @@
 // checklist not signed" and "no hot-holding" with the kitchen shut, because it
 // never looked. A closed day now sends nothing.
 import { PROBE_GRACE_MIN } from './hotHoldLive.js';
-import { getCompletionsRange, getComplianceSnapshot, getWatchState, setWatchState, markRun, getSetting, getSiteSetting, HOME_SITE } from './supabase.js';
+import { getCompletionsRange, getComplianceSnapshot, getWatchStateStrict, setWatchState, markRun, getSetting, getSiteSetting, HOME_SITE } from './supabase.js';
 // Multi-site (K3): every check runs for one kitchen. Islington = the job as it
 // was (history key 'compliance_watch'); another kitchen keeps its own history.
 const watchKey = (site) => (site === HOME_SITE ? 'compliance_watch' : `compliance_watch_${site}`);
@@ -80,12 +80,16 @@ const fmt = (mins) => `${String(Math.floor(mins / 60)).padStart(2, '0')}:${Strin
 // unknown: treated as open, the old behaviour, rather than silencing alerts.
 export async function hoursOn(today, site = HOME_SITE) {
   const sched = await getSiteSetting(site, 'schedule').catch(() => null);
+  return hoursFromSchedule(sched, today);
+}
+// Same rules, from a schedule already read (closedDayWatch reads it once).
+export function hoursFromSchedule(sched, today) {
   if (!sched || typeof sched !== 'object') return { open: true, openAt: 10 * 60, closeAt: 21 * 60 + 30, known: false };
   const wd = WEEKDAYS[new Date(`${today}T12:00:00Z`).getUTCDay()];
   // schedule.specialHours[date] = one-off hours for that date (festive days).
   const cfg = sched.specialHours?.[today] ? { ...(sched[wd] || {}), open: true, ...sched.specialHours[today] } : (sched[wd] || {});
   const closed = Array.isArray(sched.closures) && sched.closures.some((x) => (x?.date || x) === today);
-  return { open: cfg.open !== false && !closed, openAt: hhmm(cfg.openTime, '10:00'), closeAt: hhmm(cfg.closeTime, '21:30'), known: true };
+  return { open: cfg.open !== false && !closed, openAt: hhmm(cfg.openTime, '10:00'), closeAt: hhmm(cfg.closeTime, '21:30'), known: true, special: !!sched.specialHours?.[today] };
 }
 
 export async function runComplianceWatch({ force = false, site = HOME_SITE } = {}) {
@@ -109,8 +113,13 @@ export async function runComplianceWatch({ force = false, site = HOME_SITE } = {
   // as hours early. Normal days (close 21:00 or later) are unchanged.
   const NUDGE_TODAY = Math.min(NUDGE_AT, hours.closeAt - 180);
   const EARLY_TODAY = hours.closeAt >= 21 * 60 ? CLOSING_EARLY_BEFORE : hours.closeAt - 60;
-  const CLOSING_DUE_AT = hours.closeAt + CLOSING_GRACE;
-  const state = await getWatchState(watchKey(site));
+  // An early-closing special day (31 Dec, close 15:00, then the deep clean):
+  // the closing is signed after the clean, so it is due 2h after close, the
+  // same allowance as the late-shift check (Mark, 9 Dec). Others unchanged.
+  const CLOSING_DUE_AT = hours.closeAt + (hours.special && hours.closeAt < 21 * 60 ? 120 : CLOSING_GRACE);
+  // Strict (review 9 Dec): a failed read used to become {} and re-send the
+  // day's alerts — now also to the head chef's tablet — and wipe its markers.
+  const state = await getWatchStateStrict(watchKey(site));
   const alerts = [];
   // One alert per check per day. Marked BEFORE sending would risk losing it on a
   // send failure, so the caller marks only what it actually delivered.

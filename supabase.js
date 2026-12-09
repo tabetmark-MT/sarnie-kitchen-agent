@@ -372,6 +372,30 @@ export async function getSettings() {
 //
 // Callers get a plain object and hand back a plain object. Keys inside it are
 // the caller's business — typically `${check}:${londonDate}`.
+// Strict variants: THROW on a failed read instead of returning nothing. For
+// watchers where "nothing" would mean "re-send everything" or "all clear".
+export async function getSettingStrict(key) {
+  const { data, error } = await supabase.from('app_settings').select('value').eq('key', key).maybeSingle();
+  if (error) throw new Error(`app_settings ${key} read failed: ${error.message}`);
+  return data?.value;
+}
+export async function getSiteSettingStrict(site, key) {
+  if (!site || site === HOME_SITE) return getSettingStrict(key);
+  const { data, error } = await supabase.from('site_settings').select('value').eq('site', site).eq('key', key).maybeSingle();
+  if (error) throw new Error(`site_settings ${site}/${key} read failed: ${error.message}`);
+  return data?.value;
+}
+export async function getWatchStateStrict(watcher) {
+  const v = await getSettingStrict(`watch_state_${watcher}`);
+  return (v && typeof v === 'object' && !Array.isArray(v)) ? v : {};
+}
+export async function getCompletionsRangeStrict(daysBack = 7, site = HOME_SITE) {
+  const { data, error } = await supabase.from('completions').select('*').eq('site', site)
+    .gte('date', ldnMidnight(daysBack).toISOString()).order('date', { ascending: false });
+  if (error) throw new Error(`completions read failed: ${error.message}`);
+  return data || [];
+}
+
 export async function getWatchState(watcher) {
   const v = await getSetting(`watch_state_${watcher}`);
   return (v && typeof v === 'object' && !Array.isArray(v)) ? v : {};
