@@ -1,0 +1,22 @@
+name: Test kitchen tablet
+
+# Manual only. Sends one test notification to the kitchen tablet(s) only, using
+# the same filter as the festive head-chef alerts (Mark, 9-10 Dec 2026).
+on:
+  workflow_dispatch: {}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Send test to the kitchen tablet
+        env:
+          BACKUP_URL: ${{ secrets.BACKUP_URL }}
+        run: |
+          base="${BACKUP_URL%/tasks/*}"
+          secret="${BACKUP_URL##*/}"
+          echo "::add-mask::$secret"
+          body=$(curl -s --max-time 120 -H "Authorization: Bearer $secret" "$base/tasks/test-tablet-push" || true)
+          echo "Response: $body"
+          echo "$body" | grep -q '"ok":true' || { echo "::error::test-tablet-push failed"; exit 1; }

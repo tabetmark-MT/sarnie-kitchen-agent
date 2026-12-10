@@ -299,6 +299,16 @@ task('test-alert-cc', async (req, res) => {
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
 
+// Manual: one test push to the kitchen tablet(s) only — the same filter the
+// festive head-chef alerts use (23 Dec–4 Jan). GitHub "Test kitchen tablet".
+task('test-tablet-push', async (req, res) => {
+  try {
+    const at = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/London' });
+    const r = await sendPush({ title: '🔔 Kitchen tablet test', body: `The kitchen bot can reach this tablet (sent ${at}). Christmas alerts for the head chef will arrive here 23 Dec – 4 Jan. Nothing to do.`, url: '/', tag: 'tablet-test' }, { site: HOME_SITE, tabletsOnly: true });
+    res.json({ ok: r.sent > 0, sent: r.sent, devices: r.devices, failed: r.failed, errors: r.errors });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+
 task('push-reminders', async (req, res) => {
   try {
     const reminders = await runPushReminders();

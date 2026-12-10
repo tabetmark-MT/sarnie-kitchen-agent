@@ -50,9 +50,16 @@ export async function sendPush(payload, filter = {}) {
   // Kitchen reminders go only to that kitchen's devices (K3).
   if (filter.site) q = q.eq('site', filter.site);
   // The kitchen tablet only (Mark, 9 Dec 2026: festive flags go to the head
-  // chef on the kitchen tablet). The app labels it "Android tablet (app)" etc.
-  // when notifications are turned on there; staff and owner phones are left out.
-  if (filter.tabletsOnly) q = q.ilike('device_label', '%tablet%');
+  // chef on the kitchen tablet). A device labelled "...tablet..." counts, and so
+  // does any subscription listed in app_settings.kitchen_tablet_push_ids: the
+  // Islington tablet's browser reports itself as a PHONE ("Android phone
+  // (app)", registered 30 Sep), confirmed by Mark's photo on 10 Dec 2026.
+  // Staff and owner phones are left out.
+  if (filter.tabletsOnly) {
+    const listed = await getSetting('kitchen_tablet_push_ids').catch(() => null);
+    const ids = (Array.isArray(listed) ? listed : []).filter((x) => /^[0-9a-f-]{36}$/i.test(String(x)));
+    q = ids.length ? q.or(`device_label.ilike.%tablet%,id.in.(${ids.join(',')})`) : q.ilike('device_label', '%tablet%');
+  }
   const { data: subs, error } = await q;
   if (error) throw new Error(`push_subscriptions read failed: ${error.message}`);
   const out = { sent: 0, failed: 0, removed: 0, devices: (subs || []).length, errors: [] };
