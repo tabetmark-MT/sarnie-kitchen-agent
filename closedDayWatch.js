@@ -29,7 +29,9 @@
 //
 // WHO (Decision Log 9 Dec: Mark away 23 Dec–4 Jan, flags also go to Seif and the
 // shift lead). Telegram: Mark + Seif, always. Head chef: a push to the kitchen
-// TABLET (Mark, 9 Dec), only inside HEAD_CHEF_WINDOW — see kitchenPush().
+// TABLET (Mark, 9 Dec); since 10 Dec every Islington device with the app's
+// notifications on (the tablet alone proved unreliable), only inside
+// HEAD_CHEF_WINDOW — see kitchenPush().
 import { getSiteSettingStrict, getCompletionsRangeStrict, getWatchStateStrict, getTimeEntries, setWatchState, markRun, HOME_SITE } from './supabase.js';
 import { hoursFromSchedule } from './complianceWatch.js';
 import { fetchSales } from './sales.js';
@@ -215,17 +217,18 @@ export function formatClosedDayWatch(r) {
   return lines.join('\n');
 }
 
-// Sent to Mark + Seif only when the head chef's tablet copy did NOT arrive.
+// Sent to Mark + Seif only when the kitchen's copy (every Islington device with
+// notifications on, Mark 10 Dec) did NOT arrive anywhere.
 // res = sendPush() result ({ sent, devices, failed, errors }) or { error }.
 export function tabletFailNote(res, what) {
   if (!res || res.sent > 0) return null;
   const why = res.error ? `the send failed (${esc(res.error)})`
-    : !res.devices ? 'notifications are not turned on there (on the tablet: Dashboard → Notifications on this device → Turn on)'
+    : !res.devices ? 'no Islington phone or tablet has notifications turned on (in the app: Dashboard → Notifications on this device → Turn on)'
     : `delivery failed (${esc((res.errors || []).join('; ').slice(0, 200))})`;
-  return `⚠️ <b>Kitchen tablet NOT notified</b> — ${what}: ${why}. The head chef has not seen this one; it is not retried.`;
+  return `⚠️ <b>Kitchen phones NOT notified</b> — ${what}: ${why}. The kitchen has not seen this one; it is not retried.`;
 }
 
-// The head chef's copy, for the kitchen tablet: no names (the tablet is shared),
+// The kitchen's copy, for every Islington phone/tablet with notifications on: no names (shared devices),
 // just what the calendar says and what was seen. Mark and Seif get the detail.
 export function kitchenPush(r, now = new Date()) {
   if (!r?.alerts?.length) return null;

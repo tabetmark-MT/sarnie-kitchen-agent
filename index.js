@@ -406,8 +406,12 @@ task('backup-watch', async (req, res) => {
 // Alerts are delivered ONE message per pull, and each check is marked as fired
 // only after the send succeeds — a Telegram outage must not silently consume
 // the day's only warning.
-// The head chef's kitchen-tablet copy (Mark, 9 Dec 2026). Never throws.
-const sendPushResult = (payload) => sendPush(payload, { site: HOME_SITE, tabletsOnly: true })
+// The kitchen's copy, 23 Dec–4 Jan. Mark, 10 Dec 2026: the old Deliveroo
+// tablet does not show notifications reliably ("it's the tablet that is shit,
+// not our system"), so these go to EVERY Islington device with the app's
+// notifications on — staff phones and the tablet — not the tablet only.
+// The texts name nobody. Never throws.
+const sendPushResult = (payload) => sendPush(payload, { site: HOME_SITE })
   .then(r => ({ sent: r.sent, devices: r.devices, failed: r.failed, errors: r.errors }))
   .catch(e => ({ error: e.message }));
 
@@ -428,7 +432,7 @@ async function runDayWatch() {
       // Hot-holding warnings also go to the kitchen's own devices — the people
       // who can probe or discard, at the moment it matters, not just Mark.
       // Missing opening / closing check: the head chef's tablet too while Mark
-      // is away, 23 Dec–4 Jan (Decision Log 9 Dec; Mark, 9 Dec: kitchen tablet).
+      // is away, 23 Dec–4 Jan (Decision Log 9 Dec; Mark 10 Dec: every Islington device with notifications on).
       // After the Telegram + mark above, so it goes once; a miss is reported.
       if (site === HOME_SITE && inHeadChefWindow()) {
         for (const a of c.alerts.filter(x => x.check === 'opening' || x.check === 'closing_missing')) {
@@ -460,7 +464,7 @@ async function runDayWatch() {
     if (cd.alerts.length) {
       await sendAlert(formatClosedDayWatch(cd));
       await markClosedDayAlerted(cd.state, cd.alerts.map(a => a.key));
-      // Head chef's copy on the kitchen tablet, 23 Dec–4 Jan (Mark, 9 Dec).
+      // Kitchen copy on every Islington device with notifications on, 23 Dec–4 Jan (Mark, 10 Dec).
       // Only AFTER Telegram went and the items are marked: a Telegram failure
       // must not re-push the tablet every hour, and "Mark and Seif have been
       // told" must be true. Best effort, once; if it doesn't arrive, Mark and
