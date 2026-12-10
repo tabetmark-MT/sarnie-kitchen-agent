@@ -1,7 +1,7 @@
-name: Test kitchen tablet
+name: Test kitchen phones
 
-# Manual only. Sends one test notification to the kitchen tablet(s) only, using
-# the same filter as the festive head-chef alerts (Mark, 9-10 Dec 2026).
+# Manual only. Sends one test notification to every Islington device with the
+# app's notifications on: the same route as the festive kitchen alerts (Mark, 10 Dec 2026).
 on:
   workflow_dispatch: {}
 
@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Send test to the kitchen tablet
+      - name: Send test to every Islington device
         env:
           BACKUP_URL: ${{ secrets.BACKUP_URL }}
         run: |
